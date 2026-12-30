@@ -69,12 +69,22 @@ The pictures show a board with 4 layers and a BGA with 532 balls. For the compar
 
 ## Build
 
+The pictures and icons are in [Git LFS](https://git-lfs.com). Run `git lfs install` before cloning, or `git lfs pull` afterwards. Binary files outside LFS are refused; `cp .githooks/pre-commit .git/hooks/` checks that before each commit.
+
 ```
 cargo build --release -p gerber-viewer
 target/release/gerber-viewer [original] [changed]
 ```
 
 `fab-cli` contains the comparison as a command line program.
+
+### On Windows
+
+```
+windows\bundle.bat
+```
+
+makes `target\windows\gerber-viewer.exe` and a zip of it to pass on. It is a single file that needs no installation.
 
 ### On a Mac
 

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Refuses binary files that are not in Git LFS. GitHub runs it as well.
+#
+# To switch it on in a new clone (next to the hooks of LFS, so do not use core.hooksPath):
+#     cp .githooks/pre-commit .git/hooks/
+# All staged files, not only the changed ones: a file moving into LFS is still binary on its old side.
+empty=$(git hash-object -t tree --stdin </dev/null)
+changes=$(git diff --cached --numstat --no-renames "$empty") || exit 1
+
+# Git writes dashes instead of line counts for a binary file. One in LFS is a short text to Git.
+binary=$(printf '%s\n' "$changes" | sed -n 's/^-	-	/  /p')
+[ -z "$binary" ] && exit 0
+echo "Binary files have to be in Git LFS:" >&2
+printf '%s\n' "$binary" >&2
+echo 'Run `git lfs install` and `git lfs track "*.ending"`, then add .gitattributes and the files again.' >&2
+exit 1
