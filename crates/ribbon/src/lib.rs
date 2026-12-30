@@ -431,6 +431,62 @@ fn small_h(ui: &mut Ui, pal: &Palette, cmd: Cmd, h: f32) -> bool {
     finish(resp, &cmd, if compact { "compact" } else { "small" })
 }
 
+/// Row of equal buttons as wide as the space, for a side panel: 20 px icon over a label, and a keycap in the corner.
+/// Without room for every label or keycap they are all left out. Returns the clicked one.
+pub fn tiles(ui: &mut Ui, pal: &Palette, items: Vec<Cmd>) -> Option<usize> {
+    const GAP: f32 = 2.0;
+    let n = items.len() as f32;
+    let w = ((ui.available_width() - GAP * (n - 1.0)) / n).floor();
+    let labels = |size: f32| -> Vec<_> {
+        let font = FontId::proportional(size);
+        items.iter().map(|c| ui.painter().layout_no_wrap(c.label.to_string(), font.clone(), Color32::WHITE)).collect()
+    };
+    let fits = |l: &[std::sync::Arc<egui::Galley>]| l.iter().all(|g| g.size().x + 2.0 <= w);
+    let mut names = labels(12.0);
+    if !fits(&names) {
+        names = labels(11.0);
+    }
+    let bare = !fits(&names);
+    // From the right edge to the icon.
+    let caps = items.iter().filter_map(|c| c.key.as_ref()).map(|k| keycap_width(ui, &k.text)).fold(0.0, f32::max) + 2.0;
+    let capped = w >= caps + 22.0;
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (i, (cmd, label)) in items.into_iter().zip(names).enumerate() {
+            let sense = if cmd.enabled { Sense::click() } else { Sense::hover() };
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, if bare { 28.0 } else { 45.0 }), sense);
+            paint_bg(ui, pal, rect, &resp, &cmd);
+            let (ic, tc) = colors(pal, &cmd);
+            // In the middle, or as close to it as the keycap allows.
+            let x = if capped { rect.center().x.min(rect.right() - caps - 10.0) } else { rect.center().x };
+            icons::paint_accent(
+                ui.painter(),
+                cmd.icon,
+                cmd.mark,
+                Rect::from_center_size(pos2(x, rect.top() + 14.0), vec2(20.0, 20.0)),
+                ic,
+                cmd.tint.unwrap_or(pal.small_tone(cmd.icon.hue())),
+            );
+            if !bare {
+                let at = pos2(rect.center().x - label.size().x / 2.0, rect.top() + 27.0);
+                ui.painter().galley_with_override_text_color(at, label, tc);
+            }
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, cmd.enabled, cmd.on, cmd.label));
+            let mut tip = if bare { format!("{}: {}", cmd.label, cmd.tip) } else { cmd.tip.to_string() };
+            if let (true, Some(k)) = (capped && cmd.enabled, &cmd.key) {
+                paint_keycap(ui, pal, rect.right() - 2.0, rect.top() + 2.0 + KEY_H / 2.0, &k.text, resp.hovered());
+            } else if let Some(k) = &cmd.key {
+                tip += &format!("  ({})", k.text);
+            }
+            if resp.on_hover_text(tip).clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
+}
+
 /// Column of up to three small buttons, as wide as the widest (a single row in compact mode).
 /// Returns the clicked one.
 pub fn stack(ui: &mut Ui, pal: &Palette, compact: bool, items: Vec<Cmd>) -> Option<usize> {

@@ -46,7 +46,7 @@ Names come from Gerber X2 files. Without them the copper is followed through pla
 
 ## Every layer at once
 
-`Ctrl`+click layers in the list (`⌘` on a Mac) and press `V`. Each gets a pane of its own, and all of them zoom and move together.
+`Ctrl`+click layers in the list (`⌘` on a Mac), or `Shift`+click for all in between, and press `V`. Each gets a pane of its own, and all of them zoom and move together. Select more or fewer layers and the panes follow.
 
 ![Four copper layers in four panes, all at the same place](docs/multiview.png)
 

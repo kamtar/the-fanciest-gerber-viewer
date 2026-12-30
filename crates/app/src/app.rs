@@ -106,6 +106,7 @@ pub enum Action {
     LayerUp,
     LayerDown,
     Multiview,
+    Plain,
     Xray,
     Finished,
     Parts,
@@ -157,8 +158,9 @@ impl Action {
             LayersAll => ("All", "Show every layer", "5"),
             LayerUp => ("Layer up", "Go to the layer above", "["),
             LayerDown => ("Layer down", "Go to the layer below", "]"),
-            Multiview if MAC => ("Multiview", "Show the selected layers next to each other, and back. ⌘-click layers in the list to select several", "V"),
-            Multiview => ("Multiview", "Show the selected layers next to each other, and back. Ctrl+click layers in the list to select several", "V"),
+            Multiview if MAC => ("Multiview", "Show the selected layers next to each other, and back. ⌘-click or Shift-click layers in the list to select several", "V"),
+            Multiview => ("Multiview", "Show the selected layers next to each other, and back. Ctrl+click or Shift+click layers in the list to select several", "V"),
+            Plain => ("Layers", "Show the layers as they are in the files, without X-ray or finish", "W"),
             Xray => ("X-ray", "See through all copper layers, with tracks and zones apart. Click copper to follow its net", "Q"),
             Finished => ("Finished", "Show the finished board with its solder mask, plating and print. Look from below to see the other side", "L"),
             Parts => ("Parts list", "Show the table of parts with values, positions and checks", "T"),
@@ -186,13 +188,32 @@ impl Action {
         }
     }
 
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 44] = [
         Open, OpenFolder, AddFiles, OpenChanged, OpenChangedFolder, Swap, ShowOther, Fit, ZoomIn,
         ZoomOut, Flip, Measure, LayersTop, LayersBottom, LayersCopper, LayersDrills, LayersAll,
-        LayerUp, LayerDown, Multiview, Xray, Finished, Parts, Placement, TabView, TabCompare, Differences, Swipe, SideBySide, Blink, Holes,
+        LayerUp, LayerDown, Multiview, Plain, Xray, Finished, Parts, Placement, TabView, TabCompare, Differences, Swipe, SideBySide, Blink, Holes,
         NextChange, PreviousChange, Accept, Reject, ExportReport, Units, Theme,
         FollowSystem, ScrollZooms, Compact, Search, Cancel,
     ];
+
+    /// Whether one of the `Layers…` actions shows a layer of this kind.
+    pub fn filter(self, r: &Role) -> bool {
+        match self {
+            LayersTop => *r == Role::Outline || r.is_drill() || r.side() == Some(Side::Top),
+            LayersBottom => *r == Role::Outline || r.is_drill() || r.side() == Some(Side::Bottom),
+            LayersCopper => *r == Role::Outline || r.is_copper(),
+            LayersDrills => matches!(r, Role::Outline | Role::Rout) || r.is_drill(),
+            _ => true,
+        }
+    }
+
+    /// Only about the View tab. Their keys do not leave the comparison by accident.
+    fn only_view(self) -> bool {
+        matches!(
+            self,
+            LayersTop | LayersBottom | LayersCopper | LayersDrills | LayersAll | Plain | Xray | Finished | Multiview | Parts
+        )
+    }
 
     fn pressed(self, i: &mut egui::InputState) -> bool {
         let keys: &[(Modifiers, Key)] = match self {
@@ -211,6 +232,7 @@ impl Action {
             LayerUp => &[(Modifiers::NONE, Key::OpenBracket), (Modifiers::NONE, Key::PageUp)],
             LayerDown => &[(Modifiers::NONE, Key::CloseBracket), (Modifiers::NONE, Key::PageDown)],
             Multiview => &[(Modifiers::NONE, Key::V)],
+            Plain => &[(Modifiers::NONE, Key::W)],
             Xray => &[(Modifiers::NONE, Key::Q)],
             Finished => &[(Modifiers::NONE, Key::L)],
             Parts => &[(Modifiers::NONE, Key::T)],
@@ -669,6 +691,19 @@ impl App {
         }
     }
 
+    /// Panes that one of the `Layers…` actions opens in the multiview.
+    pub fn filter_panes(&self, a: Action) -> Vec<usize> {
+        let Some(d) = self.doc() else { return Vec::new() };
+        let role = |i: &usize| &d.pkg.layers[*i].role;
+        let mut v = d.layers();
+        v.retain(|i| a.filter(role(i)) && *role(i) != Role::Outline);
+        // The holes are in every pane already, unless they are all there is.
+        if v.iter().any(|i| !d.is_guide(*i)) {
+            v.retain(|i| !d.is_guide(*i));
+        }
+        v
+    }
+
     pub fn panes_changed(&mut self) {
         if self.multi && self.doc().is_none_or(|d| d.panes.is_empty()) {
             return self.set_multi(false);
@@ -863,7 +898,7 @@ impl App {
         let both = self.docs.iter().all(Option::is_some);
         match a {
             AddFiles | Fit | ZoomIn | ZoomOut | Flip | Measure | LayersTop | LayersBottom
-            | LayersCopper | LayersDrills | LayersAll | Parts | Placement => self.doc().is_some(),
+            | LayersCopper | LayersDrills | LayersAll | Plain | Parts | Placement => self.doc().is_some(),
             LayerUp | LayerDown => self.doc().is_some() && !(self.multi && self.tab == Tab::View),
             Multiview => self.doc().is_some_and(|d| d.layers().len() > 1),
             Xray => self.doc().is_some_and(|d| d.layers().iter().any(|i| d.pkg.layers[*i].role.is_copper())),
@@ -959,6 +994,15 @@ impl App {
                 self.measuring = !self.measuring;
                 self.measured.clear();
             }
+            LayersTop | LayersBottom | LayersCopper | LayersDrills | LayersAll
+                if self.multi && self.tab == Tab::View && !self.filter_panes(a).is_empty() =>
+            {
+                let v = self.filter_panes(a);
+                if let Some(d) = self.doc_mut() {
+                    d.panes = v;
+                }
+                self.panes_changed();
+            }
             LayersTop | LayersBottom | LayersCopper | LayersDrills | LayersAll => {
                 self.set_multi(false);
                 self.leave_finished();
@@ -967,13 +1011,7 @@ impl App {
                     d.active = None;
                     d.panes.clear();
                     d.forget_eyes();
-                    d.show_only(|r| match a {
-                        LayersTop => *r == Role::Outline || r.is_drill() || r.side() == Some(Side::Top),
-                        LayersBottom => *r == Role::Outline || r.is_drill() || r.side() == Some(Side::Bottom),
-                        LayersCopper => *r == Role::Outline || r.is_copper(),
-                        LayersDrills => matches!(r, Role::Outline | Role::Rout) || r.is_drill(),
-                        _ => true,
-                    });
+                    d.show_only(|r| a.filter(r));
                 }
                 self.enter(Tab::View);
             }
@@ -991,6 +1029,11 @@ impl App {
                 self.enter(Tab::View);
                 self.leave_finished();
                 self.set_multi(on);
+            }
+            Plain => {
+                self.enter(Tab::View);
+                self.leave_finished();
+                self.set_xray(false);
             }
             Xray => {
                 let on = !self.xray || self.tab != Tab::View || self.finished;
@@ -1114,6 +1157,7 @@ impl App {
             TabCompare => compare,
             Flip => self.camera.flip,
             Measure => self.measuring,
+            Plain => !compare && !self.finished && !self.xray,
             Finished => !compare && self.finished,
             Xray => !compare && self.xray && !self.finished,
             Multiview => !compare && self.multi,
@@ -1193,6 +1237,9 @@ impl App {
         for a in Action::ALL {
             // Longer combinations first is not needed: modifiers are matched below.
             if typing && !matches!(a, Search | Cancel) {
+                continue;
+            }
+            if a.only_view() && self.tab == Tab::Compare {
                 continue;
             }
             if a == Open && ctx.input(|i| i.modifiers.shift) {

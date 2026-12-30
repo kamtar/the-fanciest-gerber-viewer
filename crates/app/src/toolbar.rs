@@ -155,8 +155,6 @@ impl Bar<'_> {
     }
 }
 
-const STEP: [Item; 2] = [(Icon::LayerUp, Action::LayerUp, false), (Icon::LayerDown, Action::LayerDown, false)];
-
 fn view(app: &App, ui: &mut Ui, bar: Bar, run: &mut Vec<Action>) {
     let Bar { pal, compact, .. } = bar;
     group(ui, pal, compact, "Package", |ui| {
@@ -187,21 +185,23 @@ fn view(app: &App, ui: &mut Ui, bar: Bar, run: &mut Vec<Action>) {
             (Icon::Flip, Action::Flip, app.camera.flip),
         ], run);
     });
-    group(ui, pal, compact, "Layers", |ui| {
-        let sets = [
-            (Icon::LayerTop, Action::LayersTop, false),
-            (Icon::LayerBottom, Action::LayersBottom, false),
-            (Icon::Copper, Action::LayersCopper, false),
-            (Icon::Drill, Action::LayersDrills, false),
-            (Icon::Layers, Action::LayersAll, false),
-        ];
-        bar.large(app, ui, Room::Normal, &sets, run);
-        bar.large(app, ui, Room::Wide, &STEP, run);
+    // Which layers are visible is chosen in the layer panel. Here is how they are drawn.
+    group(ui, pal, compact, "Show as", |ui| {
+        let plain = (Icon::Layers, Action::Plain, !app.xray && !app.finished);
+        let steps = [(Icon::LayerUp, Action::LayerUp, false), (Icon::LayerDown, Action::LayerDown, false)];
+        if bar.room > Room::Normal {
+            bar.small(app, ui, &[&[plain][..], &steps].concat(), run);
+        } else {
+            bar.large(app, ui, Room::Normal, &[plain], run);
+            bar.small(app, ui, &steps, run);
+        }
         bar.large(app, ui, Room::Normal, &[
-            (Icon::Grid, Action::Multiview, app.multi),
             (Icon::Eye, Action::Xray, app.xray && !app.finished),
             (Icon::Board, Action::Finished, app.finished),
         ], run);
+    });
+    group(ui, pal, compact, "Arrange", |ui| {
+        bar.large(app, ui, Room::Normal, &[(Icon::Grid, Action::Multiview, app.multi)], run);
     });
     group(ui, pal, compact, "Parts", |ui| {
         bar.large(app, ui, Room::Normal, &[
@@ -244,17 +244,14 @@ fn compare(app: &mut App, ui: &mut Ui, bar: Bar, run: &mut Vec<Action>) {
             (Icon::SideBySide, Action::SideBySide, app.mode == Mode::SideBySide),
             (Icon::Blink, Action::Blink, app.mode == Mode::Blink),
         ];
-        let marks = [
+        bar.large(app, ui, Room::Normal, &modes, run);
+    });
+    // On top of any of these.
+    group(ui, pal, compact, "Overlays", |ui| {
+        bar.small(app, ui, &[
             (Icon::Drill, Action::Holes, app.holes),
             (Icon::Chip, Action::Placement, app.prefs.markers),
-        ];
-        if room > Room::Normal {
-            bar.small(app, ui, &[&modes[..], &marks, &STEP].concat(), run);
-        } else {
-            bar.large(app, ui, Room::Normal, &modes, run);
-            bar.small(app, ui, &marks, run);
-            bar.large(app, ui, Room::Wide, &STEP, run);
-        }
+        ], run);
     });
     group(ui, pal, compact, "Changes", |ui| {
         bar.large(app, ui, Room::Tight, &[

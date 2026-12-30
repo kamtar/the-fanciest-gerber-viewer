@@ -1,9 +1,9 @@
 {
-  "Layers": {"ranking": "one-click views, all used equally; large only while there is room", "same icon": "All layers and the original package both mean the whole stack"},
+  "Layers": {"same icon": "The layer view and the original package both mean the whole stack"},
+  "Overlays": {"space": "extra marks, not a mode"},
   "Package": {"space": "used once per session"},
   "Packages": {"space": "used once per session"},
   "Parts": {"space": "grows at the next width"},
-  "Show": {"space": "extra marks, not a mode"},
   "Tools": {"space": "grows at the next width"},
   "Zoom": {"space": "the wheel does this; the buttons are a reminder"},
   "ribbon": {"ranking": "spare width is used for large buttons on purpose"}

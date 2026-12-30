@@ -1,7 +1,7 @@
 //! Shortcut hints as printed on the user's keyboard, and shortcuts that work where they say.
 //!
 //! Letters follow the letter. Digits and brackets follow the place on the keyboard: a Czech
-//! keyboard types `+` with the key marked 1, and has Ú and ) where others have [ and ].
+//! keyboard types + ě š č ř with the keys 1 to 5 and digits only with Shift, and has Ú and ) where others have [ and ].
 
 use eframe::egui::{Event, InputState, Key};
 
@@ -16,16 +16,19 @@ pub struct Keyboard {
     layout: usize,
     /// The keys in the places of [ and ], unless this layout needs them for something else.
     brackets: Option<[char; 2]>,
+    /// What the keys 1 to 9 type without Shift.
+    digits: [char; 9],
     plus: String,
     minus: String,
 }
 
+const DIGITS: [char; 9] = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const OPEN: u32 = 0x1A;
 const CLOSE: u32 = 0x1B;
 
 impl Default for Keyboard {
     fn default() -> Self {
-        Keyboard { layout: 0, brackets: Some(['[', ']']), plus: "+".into(), minus: "-".into() }
+        Keyboard { layout: 0, brackets: Some(['[', ']']), digits: DIGITS, plus: "+".into(), minus: "-".into() }
     }
 }
 
@@ -50,6 +53,7 @@ impl Keyboard {
         Keyboard {
             layout,
             brackets: brackets.map(|(a, b)| [upper(a), upper(b)]),
+            digits: std::array::from_fn(|i| at(0x02 + i as u32).unwrap_or(DIGITS[i])),
             plus: plus.into(),
             minus: if types('-') { "-" } else { "Num -" }.into(),
         }
@@ -64,6 +68,9 @@ impl Keyboard {
             ("[", None) => "PgUp".into(),
             ("]", None) => "PgDn".into(),
             ("+", _) => self.plus.clone(),
+            (k, _) if k.len() == 1 && matches!(k.as_bytes()[0], b'1'..=b'9') => {
+                self.digits[(k.as_bytes()[0] - b'1') as usize].to_string()
+            }
             ("-", _) => self.minus.clone(),
             _ if cfg!(target_os = "macos") => symbols(key),
             _ => key.into(),
@@ -260,6 +267,19 @@ mod tests {
         // 6 types -.
         let french = [(0x07, '-', '6'), (0x0D, '=', '+'), (OPEN, '^', '¨'), (CLOSE, '$', '£')];
         assert_eq!(labels(&french), ["^", "$", "+", "Num -"]);
+    }
+
+    #[test]
+    fn digits_show_what_the_key_types() {
+        let row = |s: &str| -> Vec<String> {
+            let caps: Vec<Cap> =
+                s.chars().zip(0x02..).map(|(c, scan)| Cap { scan, plain: Some(c), shifted: None }).collect();
+            let k = Keyboard::from_caps(1, &caps);
+            ["1", "2", "3", "4", "5", "6"].map(|d| k.label(d)).to_vec()
+        };
+        assert_eq!(row("+ěščřžýáí"), ["+", "ě", "š", "č", "ř", "ž"]);
+        assert_eq!(row("123456789"), ["1", "2", "3", "4", "5", "6"]);
+        assert_eq!(Keyboard::default().label("5"), "5");
     }
 
     #[test]

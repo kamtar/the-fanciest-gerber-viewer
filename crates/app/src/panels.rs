@@ -25,6 +25,60 @@ fn heading(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong().font(theme::strong(13.0)));
 }
 
+/// Heading of the layer list in the comparison, with the steps to the layer above and below.
+/// The view has them in the ribbon, next to its layers button.
+fn layers_heading(app: &mut App, ui: &mut Ui, pal: &Palette) {
+    let steps = [(Icon::LayerDown, Action::LayerDown, "Down"), (Icon::LayerUp, Action::LayerUp, "Up")];
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Layers").strong().font(theme::strong(13.0)));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let cmds = steps.map(|(icon, a, label)| {
+                let (_, tip, key) = a.info();
+                (a, ribbon::Cmd::new(icon, label, tip).key(&app.keyboard.label(key)).enabled(app.enabled(a)))
+            });
+            // In a narrow panel only the icons stay.
+            let bare = cmds.iter().map(|c| c.1.small_width(ui) + 2.0).sum::<f32>() > ui.available_width();
+            for (a, c) in cmds {
+                if ribbon::small(ui, pal, false, c.bare(bare)) {
+                    app.run(a, ui.ctx());
+                }
+            }
+        });
+    });
+}
+
+/// Which layers are visible, as one row of small buttons.
+const FILTERS: [(Icon, Action); 5] = [
+    (Icon::LayerTop, Action::LayersTop),
+    (Icon::LayerBottom, Action::LayersBottom),
+    (Icon::Copper, Action::LayersCopper),
+    (Icon::Drill, Action::LayersDrills),
+    (Icon::Layers, Action::LayersAll),
+];
+
+/// Lit is what the open eyes or panes amount to, also when they were opened one by one.
+fn filters(app: &mut App, ui: &mut Ui, pal: &Palette) {
+    let Some(d) = app.doc() else { return };
+    let layers = d.layers();
+    let on = FILTERS.map(|(_, a)| {
+        if app.multi {
+            let v = app.filter_panes(a);
+            return !v.is_empty() && v.len() == d.panes.len() && v.iter().all(|i| d.panes.contains(i));
+        }
+        !app.finished && !layers.is_empty() && layers.iter().all(|i| d.visible[*i] == a.filter(&d.pkg.layers[*i].role))
+    });
+    let cmds = FILTERS.iter().zip(on).map(|((icon, a), on)| {
+        let (label, tip, key) = a.info();
+        ribbon::Cmd::new(*icon, label, tip).key(&app.keyboard.label(key)).on(on)
+    });
+    if let Some(i) = ribbon::tiles(ui, pal, cmds.collect()) {
+        app.run(FILTERS[i].1, ui.ctx());
+    }
+    ui.add_space(4.0);
+}
+
 fn side<'a>(ui: &Ui, left: bool, id: &'static str, size: f32) -> egui::Panel {
     let p = if left { egui::Panel::left(id) } else { egui::Panel::right(id) };
     let fill = ui.visuals().panel_fill;
@@ -44,6 +98,8 @@ fn row(
     // Whether it is open, and what clicking it does.
     eye: Option<(bool, &str)>,
     active: bool,
+    // Drawn faintly, because nothing changed on it.
+    quiet: bool,
 ) -> (bool, egui::Response) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, active, name));
@@ -62,7 +118,7 @@ fn row(
         icons::paint(ui.painter(), if on { Icon::Eye } else { Icon::EyeOff }, r.shrink(3.5), c);
         x += 24.0;
     }
-    let dim = eye.is_some_and(|e| !e.0) && !active;
+    let dim = (quiet || eye.is_some_and(|e| !e.0)) && !active;
     let swatch = Rect::from_min_size(pos2(x, rect.center().y - 6.0), vec2(12.0, 12.0));
     ui.painter().rect_filled(swatch, 2, if dim { color.gamma_multiply(0.35) } else { color });
     x += 19.0;
@@ -71,7 +127,14 @@ fn row(
         let r = ui.painter().text(pos2(end, rect.center().y), Align2::RIGHT_CENTER, t, FontId::proportional(12.0), c);
         end = r.left() - 6.0;
     }
-    let text = if dim { pal.muted } else { ui.visuals().text_color() };
+    let text = if dim {
+        pal.muted
+    } else if eye.is_none() && !quiet {
+        // A layer with changes.
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
     let g = elided(ui, name, 13.0, text, end - x);
     let y = rect.center().y - g.size().y / 2.0;
     ui.painter().galley(pos2(x, y), g, text);
@@ -107,12 +170,13 @@ pub fn view(app: &mut App, ui: &mut Ui) {
     if app.doc().is_none() {
         return;
     }
-    side(ui, true, "layers", 240.0).show(ui, |ui| {
+    side(ui, true, "layers", 285.0).show(ui, |ui| {
         heading(ui, "Layers");
+        filters(app, ui, &pal);
         let mut refit = false;
         let dark = app.prefs.dark;
         let multi = app.multi;
-        let ctrl = ui.input(|i| i.modifiers.command);
+        let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
         let (mut changed, mut leave, mut touched) = (false, false, false);
         let finished = app.finished;
         let mut look = (app.camera.flip, app.prefs.mask, app.prefs.tin);
@@ -155,9 +219,15 @@ pub fn view(app: &mut App, ui: &mut Ui) {
                         (false, true) => (true, "Hide this layer"),
                         (false, false) => (false, "Keep this layer shown"),
                     };
-                    let (toggled, r) = row(ui, &pal, doc::color(&l.role, dark), &name, mark, Some(eye), on && !finished);
+                    let (toggled, r) = row(ui, &pal, doc::color(&l.role, dark), &name, mark, Some(eye), on && !finished, false);
                     touched |= toggled || r.clicked();
-                    if toggled && in_pane {
+                    if r.clicked() && !shift {
+                        d.anchor = Some(i);
+                    }
+                    if r.clicked() && shift && !toggled {
+                        d.select_range(i, ctrl);
+                        changed = multi;
+                    } else if toggled && in_pane {
                         d.toggle_pane(i);
                         changed = true;
                     } else if toggled {
@@ -188,11 +258,11 @@ pub fn view(app: &mut App, ui: &mut Ui) {
                         d.active = if d.active == Some(i) { None } else { Some(i) };
                     }
                     let help = if multi {
-                        "Click to open or close its pane, double-click to show it alone"
+                        "Click to open or close its pane, double-click to show it alone.\nShift+click to open the panes of all layers in between"
                     } else if MAC {
-                        "Click to show it while selected, double-click to show it alone. The eye keeps it shown.\n⌘-click to select several for the multiview (V)"
+                        "Click to show it while selected, double-click to show it alone. The eye keeps it shown.\n⌘-click or Shift-click to select several for the multiview (V)"
                     } else {
-                        "Click to show it while selected, double-click to show it alone. The eye keeps it shown.\nCtrl+click to select several for the multiview (V)"
+                        "Click to show it while selected, double-click to show it alone. The eye keeps it shown.\nCtrl+click or Shift+click to select several for the multiview (V)"
                     };
                     r.on_hover_text(format!("{tip}\n{help}"));
                 }
@@ -604,7 +674,7 @@ pub fn compare(app: &mut App, ui: &mut Ui) {
             app.fit = 3;
             app.compare_again();
         }
-        heading(ui, "Layers");
+        layers_heading(app, ui, &pal);
         let Some(c) = &app.compared else { return };
         let dark = app.prefs.dark;
         let mut choose = None;
@@ -632,7 +702,7 @@ pub fn compare(app: &mut App, ui: &mut Ui) {
                         name = format!("{name} {f}");
                     }
                 }
-                let (_, r) = row(ui, &pal, doc::color(&l.role, dark), &name, Some(mark), None, app.pair == i);
+                let (_, r) = row(ui, &pal, doc::color(&l.role, dark), &name, Some(mark), None, app.pair == i, n == 0);
                 if r.clicked() {
                     choose = Some(i);
                 }

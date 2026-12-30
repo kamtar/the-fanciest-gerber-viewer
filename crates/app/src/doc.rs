@@ -26,6 +26,8 @@ pub struct Doc {
     pub transparency: Vec<Option<f32>>,
     /// Layers selected for the multiview, in no particular order.
     pub panes: Vec<usize>,
+    /// Layer clicked last without Shift, where a range starts.
+    pub anchor: Option<usize>,
     /// Selected layer to return to when the multiview is left.
     pub before: Option<usize>,
     /// Nets, tracks and zones. Prepared in the background after opening.
@@ -86,6 +88,26 @@ impl Doc {
         }
     }
 
+    /// Select the layers from the one clicked last up to this one, instead of the others or with them.
+    pub fn select_range(&mut self, to: usize, add: bool) {
+        let all = self.layers();
+        let at = |i: usize| all.iter().position(|x| *x == i);
+        let Some(end) = at(to) else { return };
+        let start = self.anchor.or(self.active).and_then(at).unwrap_or(0);
+        self.anchor = Some(all[start]);
+        if !add {
+            self.panes.clear();
+        }
+        for i in &all[start.min(end)..=start.max(end)] {
+            if !self.panes.contains(i) {
+                self.panes.push(*i);
+            }
+        }
+        if self.active.is_some_and(|a| !self.panes.contains(&a)) {
+            self.active = None;
+        }
+    }
+
     /// Without a selection, split up what is on screen, else the copper layers.
     pub fn choose_panes(&mut self) {
         if self.panes.len() > 1 {
@@ -123,6 +145,7 @@ impl Doc {
         self.set = set;
         self.active = None;
         self.panes.clear();
+        self.anchor = None;
         self.before = None;
         self.first_view();
         self.prepare();
@@ -292,6 +315,7 @@ impl Loading {
                     active: None,
                     transparency: vec![None; n],
                     panes: Vec::new(),
+                    anchor: None,
                     before: None,
                     copper: Default::default(),
                     look: Default::default(),

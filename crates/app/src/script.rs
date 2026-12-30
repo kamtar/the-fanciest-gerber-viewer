@@ -1,6 +1,6 @@
 //! Test driver: `FABVIEW_SCRIPT=file` runs one command per line through real input events.
 //!
-//! `click x y`, `double x y`, `ctrl on` or `ctrl off`, `move x y`, `drag x y x y`, `scroll x y amount`, `type text`,
+//! `click x y`, `double x y`, `ctrl on` or `ctrl off`, `shift on` or `shift off`, `move x y`, `drag x y x y`, `scroll x y amount`, `type text`, `press Key`,
 //! `do ActionName`, `wait` (until idle and no panel is open), `frames n`, `shot file.png`, `report file.html`,
 //! `key cmd+shift+o` and `tap x y times` (through the system, macOS only), `hover file` and `drop file` (several with `|` between),
 //! `swipe x y dx dy` (two fingers), `pinch x y factor`,
@@ -111,6 +111,10 @@ pub fn step(app: &mut App, ctx: &egui::Context) {
             let m = if rest == "on" { Modifiers::COMMAND.plus(Modifiers::CTRL) } else { Modifiers::NONE };
             s.events.push_back(vec![Event::ModifiersChanged(m)]);
         }
+        "shift" => {
+            let m = if rest == "on" { Modifiers::SHIFT } else { Modifiers::NONE };
+            s.events.push_back(vec![Event::ModifiersChanged(m)]);
+        }
         "drag" => {
             s.events.push_back(vec![Event::PointerMoved(at(0))]);
             s.events.push_back(vec![button(at(0), true)]);
@@ -176,6 +180,12 @@ pub fn step(app: &mut App, ctx: &egui::Context) {
         "menu" => std::fs::write(rest, crate::mac::describe_menu()).expect("menu file"),
         #[cfg(target_os = "macos")]
         "key" => crate::mac::press(rest),
+        "press" => {
+            let key = egui::Key::from_name(rest).expect("key name");
+            for pressed in [true, false] {
+                s.events.push_back(vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }]);
+            }
+        }
         "type" => s.events.push_back(vec![Event::Text(rest.to_string())]),
         "do" => match Action::ALL.iter().find(|a| format!("{a:?}") == rest) {
             Some(a) => app.run(*a, ctx),
