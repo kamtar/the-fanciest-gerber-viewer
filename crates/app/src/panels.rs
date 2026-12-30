@@ -536,6 +536,8 @@ fn describe(app: &App, l: &Layer, o: &Object) -> Vec<(&'static str, String)> {
         let size = t.diameter.map_or(String::new(), |d| format!(", {}", app.length(d)));
         v.push(("Tool", format!("{}{size}", t.name)));
     }
+    let line = o.line.map_or(String::new(), |n| format!(", line {n}"));
+    v.push(("Command", format!("{}{line}", o.written)));
     let s = o.bbox.size_mm();
     v.push(("Size", format!("{} × {}", app.length(s[0]), app.length(s[1]))));
     let c = fab_diff::align::centre(&o.bbox);
@@ -635,6 +637,11 @@ fn details(app: &App, ui: &mut Ui, pal: &Palette) {
             pair(ui, pal, "Made with", g);
         }
         pair(ui, pal, "Objects", &l.art.objects.len().to_string());
+        let old = l.art.commands.iter().filter(|u| u.age == fab_import::commands::Age::Old);
+        let old: Vec<&str> = old.map(|u| u.code.as_str()).collect();
+        if !old.is_empty() {
+            pair(ui, pal, "Outdated", &old.join(", "));
+        }
         for n in &l.art.notes {
             note(ui, pal, n.severity, &n.text);
         }

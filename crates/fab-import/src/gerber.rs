@@ -372,7 +372,14 @@ impl Interp {
         }
         let bbox = BBox::of(&contours);
         let (dark, net, pin) = (self.dark, self.net, self.pin.or(self.component));
-        self.emit(Object { kind, dark, contours, bbox, tool, net, pin });
+        let written = match (kind, self.mode) {
+            (ObjectKind::Flash | ObjectKind::Hole, _) => "D03",
+            (ObjectKind::Region, _) => "G36",
+            (_, InterpolationMode::ClockwiseCircular) => "G02 D01",
+            (_, InterpolationMode::CounterclockwiseCircular) => "G03 D01",
+            _ => "G01 D01",
+        };
+        self.emit(Object { kind, dark, contours, bbox, tool, net, pin, written, line: None });
     }
 
     fn command(&mut self, c: Command) {

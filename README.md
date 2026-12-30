@@ -60,6 +60,7 @@ The table joins the BOM, the placement file and the pads in the copper. Parts th
 
 - **Measure:** snaps to pad centres and edges.
 - **Finished board:** press `L`. `X` turns it over.
+- **Commands:** press `C` to write the commands over the holes. A table lists which commands the files use, which are outdated, and where. Slots drilled as a row of single hits instead of being cut come first.
 - **Search:** `Ctrl+K` (`⌘K`) finds every command.
 - **Shortcuts:** shown on the buttons, as they are printed on your keyboard.
 - **Light and dark.** On Windows and Mac it follows the system until you choose one.

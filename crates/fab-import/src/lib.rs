@@ -1,5 +1,6 @@
 //! Reads manufacturing packages (zips, folders, loose files) into drawable layers.
 
+pub mod commands;
 pub mod detect;
 pub mod excellon;
 pub mod gerber;
@@ -60,6 +61,10 @@ pub struct Object {
     pub net: Option<u32>,
     /// Index into [`Artwork::pins`].
     pub pin: Option<u32>,
+    /// The command that draws it, such as `D03` or `G85`.
+    pub written: &'static str,
+    /// Line in the file, counted from 1. Only drill files know it.
+    pub line: Option<u32>,
 }
 
 /// An aperture or drill tool and how often it was used.
@@ -87,6 +92,10 @@ pub struct Artwork {
     /// Extents of line centres, which is the true size for an outline layer.
     pub centre_bbox: Option<BBox>,
     pub generator: Option<String>,
+    /// What the file is written with.
+    pub commands: Vec<commands::Used>,
+    /// Slots of a drill file that are drilled hit by hit.
+    pub rows: Vec<commands::Row>,
     pub notes: Vec<Note>,
 }
 

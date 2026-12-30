@@ -212,6 +212,7 @@ fn view(app: &App, ui: &mut Ui, bar: Bar, run: &mut Vec<Action>) {
     });
     group(ui, pal, compact, "Tools", |ui| {
         bar.large(app, ui, Room::Narrow, &[(Icon::Measure, Action::Measure, app.measuring)], run);
+        bar.large(app, ui, Room::Normal, &[(Icon::List, Action::Commands, app.commands)], run);
     });
 }
 

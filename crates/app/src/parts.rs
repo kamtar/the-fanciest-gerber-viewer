@@ -380,7 +380,7 @@ fn content(app: &mut App, ui: &mut Ui, pal: &Palette) {
     }
 }
 
-fn cell(ui: &Ui, r: Rect, text: &str, color: Color32, right: bool) {
+pub fn cell(ui: &Ui, r: Rect, text: &str, color: Color32, right: bool) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(12.5), color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 10.0);
     let g = ui.painter().layout_job(job);
@@ -401,7 +401,7 @@ fn marker(p: &Painter, at: Pos2, turn: Option<f64>, flip: bool, size: f32, s: St
     }
 }
 
-fn label(p: &Painter, at: Pos2, text: &str, color: Color32, back: Color32) {
+pub fn label(p: &Painter, at: Pos2, text: &str, color: Color32, back: Color32) {
     let g = p.layout_no_wrap(text.to_string(), FontId::proportional(11.0), color);
     let r = Align2::LEFT_BOTTOM.anchor_size(at + vec2(4.0, -3.0), g.size() + vec2(4.0, 0.0));
     p.rect_filled(r, 2, back.gamma_multiply(0.8));

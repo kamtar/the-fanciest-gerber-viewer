@@ -2,7 +2,7 @@
 
 use crate::detect::{self, Role};
 use crate::tables::{self, Table, TableKind};
-use crate::{Artwork, Note, excellon, gerber};
+use crate::{Artwork, Note, commands, excellon, gerber};
 use fab_geom::BBox;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
@@ -272,11 +272,13 @@ fn parse(e: &Entry, job: &HashMap<(String, String), String>) -> Parsed {
         })
     };
     if format == Format::Gerber {
-        let (art, layer_name) = gerber::read(&text);
+        let (mut art, layer_name) = gerber::read(&text);
+        art.commands = commands::gerber(&text);
         return Parsed::Layer(layer(role(layer_name.as_deref()), art));
     }
     let scales = excellon::candidates(&text);
     let mut art = excellon::read(&text, scales[0]);
+    art.commands = commands::excellon(&text);
     if scales.len() > 1 {
         return Parsed::OpenDrill(layer(role(None), art), text.into_owned(), scales);
     }
@@ -395,7 +397,7 @@ pub fn load(paths: &[PathBuf], progress: &Progress) -> Package {
         });
         match pick {
             Some((s, a)) => {
-                l.art = a;
+                l.art = Artwork { commands: std::mem::take(&mut l.art.commands), ..a };
                 let t = format!(
                     "The drill file does not state its number format. {} was chosen because the holes then fit the board.",
                     s.describe()
@@ -412,6 +414,16 @@ pub fn load(paths: &[PathBuf], progress: &Progress) -> Package {
         }
         l.art.finish();
         out.layers.push(*l);
+    }
+    for l in out.layers.iter_mut().filter(|l| l.role.is_drill() || l.role == Role::Rout) {
+        l.art.rows = commands::overlapping(&l.art);
+        let (n, hits) = (l.art.rows.len(), l.art.rows.iter().map(|r| r.hits).sum::<usize>());
+        if n > 0 {
+            let what = if n == 1 { "One slot is".to_string() } else { format!("{n} slots are") };
+            l.art.notes.push(Note::warn(format!(
+                "{what} drilled as overlapping single hits ({hits} in all) instead of being cut in one go"
+            )));
+        }
     }
     out.layers
         .sort_by(|a, b| (&a.set, a.role.order(), &a.name).cmp(&(&b.set, b.role.order(), &b.name)));

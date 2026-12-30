@@ -114,10 +114,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     view_scene(app, ui, rect, None, 0, &pal);
                 }
                 crate::parts::draw(app, ui, rect, None, &pal);
+                crate::commands::draw(app, ui, rect, None, &pal);
             } else {
                 for (k, (layer, v)) in panes.iter().enumerate() {
                     view_scene(app, ui, *v, Some(*layer), k as u32, &pal);
                     crate::parts::draw(app, ui, *v, Some(*layer), &pal);
+                    crate::commands::draw(app, ui, *v, Some(*layer), &pal);
                     pane_frame(app, ui, *v, *layer, &pal);
                 }
                 if let Some(i) = app.pane.filter(|_| resp.double_clicked() && !app.measuring) {

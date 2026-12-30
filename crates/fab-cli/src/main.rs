@@ -1,4 +1,5 @@
 //! `fabview info <package>...` lists what a package holds.
+//! `fabview commands <package>` lists the commands its files are written with, old ones first.
 //! `fabview diff <old> <new> [report.html]` compares two packages.
 //! `fabview png <package> <out dir> <dpi>` draws every layer, for checking against other tools.
 
@@ -13,10 +14,14 @@ fn main() {
             files.iter().for_each(|f| info(f));
             Ok(())
         }
+        ["commands", package] => {
+            commands(package);
+            Ok(())
+        }
         ["diff", old, new] => diff(old, new, None),
         ["diff", old, new, report] => diff(old, new, Some(report)),
         ["png", package, out, dpi] => png(package, out, dpi),
-        _ => Err("usage: fabview info <package>... | fabview diff <old> <new> [report.html] | fabview png <package> <out dir> <dpi>".into()),
+        _ => Err("usage: fabview info <package>... | fabview commands <package> | fabview diff <old> <new> [report.html] | fabview png <package> <out dir> <dpi>".into()),
     };
     if let Err(e) = r {
         eprintln!("{e}");
@@ -62,6 +67,21 @@ fn info(path: &str) {
         println!("  other: {} ({}, {} bytes)", o.path, o.kind, o.size);
     }
     println!();
+}
+
+fn commands(path: &str) {
+    let k = open(path);
+    for l in &k.layers {
+        println!("{} ({})", l.path, l.role.label());
+        for r in &l.art.rows {
+            let (s, q) = (r.bbox.size_mm(), r.bbox.min_mm());
+            println!("  ! slot {:.2} x {:.2} mm of {} single hits @ {:.2}, {:.2}", s[0], s[1], r.hits, q.x, q.y);
+        }
+        for u in &l.art.commands {
+            let lines: Vec<String> = u.lines.iter().map(usize::to_string).collect();
+            println!("  {:<8}{:<9}{:>7}x  {}  (line {})  {}", format!("{:?}", u.age), u.code, u.count, u.means, lines.join(", "), u.advice);
+        }
+    }
 }
 
 fn note(text: &str, s: Severity) {

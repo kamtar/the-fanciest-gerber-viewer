@@ -53,7 +53,8 @@ fn header(text: &str) -> Header {
         match l {
             "M71" => h.inch = Some(false),
             // Eagle writes M72 for its inch files.
-            "M72" => h.inch = Some(true),
+            // The first format calls it M70.
+            "M72" | "M70" => h.inch = Some(true),
             _ => {}
         }
         if l.starts_with('X') || l.starts_with('Y') {
@@ -114,8 +115,36 @@ impl Scale {
     }
 }
 
+/// Whether the file is in the first of the two formats, where many codes mean something else.
+pub(crate) fn is_format_one(text: &str) -> bool {
+    text.lines().take(200).any(|l| l.trim() == "FMAT,1")
+}
+
+/// Codes of the first format and what the second one calls them.
+pub(crate) const FORMAT_ONE: [(&str, &str); 7] =
+    [("M00", "M09"), ("M01", "M06"), ("M02", "M00"), ("M24", "M01"), ("M26", "M02"), ("M27", "M08"), ("M70", "M72")];
+/// How the pattern commands turn or mirror, in both formats.
+const TURNS: [(&str, &str); 3] = [("M23", "M70"), ("M21", "M80"), ("M22", "M90")];
+
+/// Rewrites a line of the first format in the second one.
+fn modern(l: &str) -> String {
+    let mut s = String::new();
+    for (c, v) in words(l) {
+        let word = format!("{c}{v}");
+        let new = FORMAT_ONE.iter().chain(&TURNS).find(|q| q.0 == word).map(|q| q.1);
+        s.push_str(new.unwrap_or(&word));
+    }
+    s
+}
+
+/// `ICI` switches relative coordinates on, `ICI,OFF` off. None for other lines.
+fn incremental_switch(l: &str) -> Option<bool> {
+    let rest = l.strip_prefix("ICI")?;
+    Some(rest.trim_start_matches(',').trim() != "OFF")
+}
+
 /// Splits `X1Y2G85X3` into letter and value pairs.
-fn words(l: &str) -> Vec<(char, &str)> {
+pub(crate) fn words(l: &str) -> Vec<(char, &str)> {
     let b = l.as_bytes();
     let mut v = Vec::new();
     let mut i = 0;
@@ -138,7 +167,17 @@ struct Reader {
     art: Artwork,
     index: HashMap<i32, u32>,
     tool: Option<u32>,
+    /// Counted from `zero`.
     pos: P,
+    /// Work zero, moved by G93.
+    zero: P,
+    /// Coordinates count from the last position.
+    incremental: bool,
+    ended: bool,
+    /// Line that is read, counted from 1.
+    line: u32,
+    /// How many objects there were when M15 put the tool down.
+    down: Option<usize>,
     /// Tool is down and milling.
     cutting: bool,
     routing: bool,
@@ -153,14 +192,20 @@ pub fn read(text: &str, scale: Scale) -> Artwork {
         index: HashMap::new(),
         tool: None,
         pos: P::default(),
+        zero: P::default(),
+        incremental: false,
+        ended: false,
+        line: 0,
+        down: None,
         cutting: false,
         routing: false,
         centre: BBox::EMPTY,
         problems: BTreeMap::new(),
     };
     let mut in_header = text.lines().take(12).any(|l| l.trim() == "M48");
-    let mut ended = false;
+    let format_one = is_format_one(text);
     for l in text.lines().map(str::trim) {
+        r.line += 1;
         if l.is_empty() {
             continue;
         }
@@ -170,18 +215,27 @@ pub fn read(text: &str, scale: Scale) -> Artwork {
             }
             continue;
         }
-        if ended {
+        if r.ended {
             break;
+        }
+        if let Some(on) = incremental_switch(l) {
+            r.incremental = on;
+            continue;
         }
         match l {
             "%" | "M95" => in_header = false,
-            "M30" | "M00" => ended = true,
             _ if l.starts_with('T') => r.tool_line(l),
             _ if in_header => {}
+            // Messages to the operator are no commands.
+            _ if ["M45", "M47"].iter().any(|m| l.starts_with(m)) => {}
+            _ if ["M97", "M98"].iter().any(|m| l.starts_with(m)) => {
+                r.problem("The file drills a text (M97, M98), which is not supported, so holes are missing".into());
+            }
+            _ if format_one => r.body(&modern(l)),
             _ => r.body(l),
         }
     }
-    if !ended {
+    if !r.ended {
         r.problem("The file has no end marker, so it may be cut off".into());
     }
     r.art.centre_bbox = (!r.centre.is_empty()).then_some(r.centre);
@@ -238,14 +292,38 @@ impl Reader {
         // These carry coordinates that are no holes.
         let is = |c: char, codes: &[&str]| w.iter().any(|(k, v)| *k == c && codes.contains(v));
         let travel = || w.iter().filter(|(c, _)| matches!(c, 'X' | 'Y')).any(|(_, v)| v.bytes().any(|b| matches!(b, b'1'..=b'9')));
-        if is('G', &["92", "93"]) {
-            if travel() {
-                self.problem("The file moves its zero point (G93), which is not applied, so holes may be out of place".into());
-            }
+        // The end of the file, with or without a place to park.
+        if is('M', &["30", "00"]) {
+            self.ended = true;
             return;
         }
-        if is('M', &["02", "2"]) && travel() {
+        // Stops for the operator, and a pause as long as its X says.
+        if is('M', &["06", "09"]) || is('G', &["04", "4"]) {
+            return;
+        }
+        if is('G', &["92", "93"]) {
+            let mut zero = self.zero;
+            for (c, v) in &w {
+                match (c, self.scale.mm(v)) {
+                    ('X', Some(mm)) => zero.x = mm,
+                    ('Y', Some(mm)) => zero.y = mm,
+                    ('X' | 'Y', None) => return self.problem(format!("Not understood and skipped: {l}")),
+                    _ => {}
+                }
+            }
+            self.zero = zero;
+            return;
+        }
+        if is('M', &["02", "2"]) && (travel() || is('M', &["70", "80", "90"])) {
             return self.problem("The file repeats a pattern of holes (M02), which is not supported, so holes are missing".into());
+        }
+        // One line for a whole group of holes. A single hole in its place would be wrong.
+        const GROUPS: [&str; 6] = ["32", "33", "82", "83", "84", "87"];
+        if let Some((c, v)) = w.iter().find(|(c, v)| *c == 'P' || *c == 'G' && GROUPS.contains(v)) {
+            let code = if *c == 'P' { "P" } else { &format!("G{v}") };
+            self.problem(format!("The file drills a ready-made shape ({code}), which is not supported, so holes are missing"));
+            self.follow(&w);
+            return;
         }
         let mut target = self.pos;
         let mut slot_from = None;
@@ -259,8 +337,8 @@ impl Reader {
                         return self.problem(format!("Not understood and skipped: {l}"));
                     };
                     match c {
-                        'X' => target.x = mm,
-                        'Y' => target.y = mm,
+                        'X' => target.x = if self.incremental && repeat.is_none() { target.x + mm } else { mm },
+                        'Y' => target.y = if self.incremental && repeat.is_none() { target.y + mm } else { mm },
                         'I' => offset.get_or_insert(p(0.0, 0.0)).x = mm,
                         'J' => offset.get_or_insert(p(0.0, 0.0)).y = mm,
                         _ => radius = Some(mm),
@@ -273,10 +351,24 @@ impl Reader {
                 ('G', "02" | "2") => arc = Some(false),
                 ('G', "03" | "3") => arc = Some(true),
                 ('G', "05" | "5" | "81") => (self.routing, self.cutting) = (false, false),
-                // Absolute mode, cutter compensation off, dwell.
-                ('G', "90" | "40" | "04") => {}
-                ('M', "15") => self.cutting = true,
-                ('M', "16" | "17") => self.cutting = false,
+                ('G', "90") => self.incremental = false,
+                ('G', "91") => self.incremental = true,
+                // Cutter compensation off.
+                ('G', "40") => {}
+                // M14 controls the depth as well.
+                ('M', "14" | "15") => {
+                    self.cutting = true;
+                    self.down = (*v == "15").then_some(self.art.objects.len());
+                }
+                ('M', "16" | "17") => {
+                    self.cutting = false;
+                    // One cut from down to up: a slot.
+                    if self.down.take().is_some_and(|n| n + 1 == self.art.objects.len()) && *v == "16" {
+                        if let Some(o) = self.art.objects.last_mut().filter(|o| o.written == "G01") {
+                            o.written = "G00 M15 G01 M16";
+                        }
+                    }
+                }
                 ('M', _) | ('F' | 'S', _) => {}
                 ('R', n) => {
                     repeat = n.parse::<u32>().ok();
@@ -292,18 +384,18 @@ impl Reader {
             // `R5X1` drills five more holes, each one step further.
             for _ in 0..n.min(100_000) {
                 self.pos = self.pos + target;
-                self.hole(self.pos);
+                self.hole(self.pos, "R");
             }
             return;
         }
-        if !target.in_range() {
+        if !(target + self.zero).in_range() {
             return self.problem("Holes further than a metre from the origin are skipped".into());
         }
         let from = std::mem::replace(&mut self.pos, target);
         if let Some(a) = slot_from {
-            self.slot(a, target, None);
+            self.slot(a, target, None, "G85");
         } else if !self.routing {
-            self.hole(target);
+            self.hole(target, "X…Y…");
         } else if self.cutting {
             let centre = arc.and_then(|ccw| match (offset, radius) {
                 (Some(o), _) => Some((from + o, ccw)),
@@ -313,7 +405,25 @@ impl Reader {
             if arc.is_some() && centre.is_none() {
                 self.problem("A routed arc has no centre and is drawn straight".into());
             }
-            self.slot(from, target, centre);
+            let written = match arc {
+                None => "G01",
+                Some(false) => "G02",
+                Some(true) => "G03",
+            };
+            self.slot(from, target, centre, written);
+        }
+    }
+
+    /// Goes where a skipped command ends, so that the coordinates after it stay right.
+    fn follow(&mut self, w: &[(char, &str)]) {
+        for (c, v) in w {
+            let Some(mm) = self.scale.mm(v) else { continue };
+            let from = if self.incremental { self.pos } else { P::default() };
+            match c {
+                'X' => self.pos.x = from.x + mm,
+                'Y' => self.pos.y = from.y + mm,
+                _ => {}
+            }
         }
     }
 
@@ -327,7 +437,7 @@ impl Reader {
         t
     }
 
-    fn push(&mut self, kind: ObjectKind, tool: u32, contours: Vec<fab_geom::Contour>) {
+    fn push(&mut self, kind: ObjectKind, tool: u32, contours: Vec<fab_geom::Contour>, written: &'static str) {
         self.art.objects.push(Object {
             kind,
             dark: true,
@@ -336,25 +446,29 @@ impl Reader {
             tool: Some(tool),
             net: None,
             pin: None,
+            written,
+            line: Some(self.line),
         });
     }
 
-    fn hole(&mut self, at: P) {
+    fn hole(&mut self, at: P, written: &'static str) {
         let Some((t, d)) = self.diameter() else { return };
+        let at = at + self.zero;
         self.centre.add(at.to_nm());
         self.art.tools[t as usize].flashes += 1;
-        self.push(ObjectKind::Hole, t, vec![circle(at, d)]);
+        self.push(ObjectKind::Hole, t, vec![circle(at, d)], written);
     }
 
-    fn slot(&mut self, a: P, b: P, arc: Option<(P, bool)>) {
+    fn slot(&mut self, a: P, b: P, arc: Option<(P, bool)>, written: &'static str) {
         let Some((t, d)) = self.diameter() else { return };
+        let (a, b, arc) = (a + self.zero, b + self.zero, arc.map(|(c, ccw)| (c + self.zero, ccw)));
         self.art.tools[t as usize].strokes += 1;
         let (pts, c) = match arc {
             Some((c, ccw)) => (arc_points(a, b, c, ccw), stroke_arc(a, b, c, ccw, d)),
             None => (vec![a, b], vec![capsule(a, b, d)]),
         };
         pts.iter().for_each(|q| self.centre.add(q.to_nm()));
-        self.push(ObjectKind::Slot, t, c);
+        self.push(ObjectKind::Slot, t, c, written);
     }
 }
 
@@ -410,6 +524,7 @@ mod tests {
         let a = first(t);
         assert_eq!(ends(&a), [[0.5, 0.5, 4.5, 1.5]]);
         assert_eq!(a.objects[0].kind, ObjectKind::Slot);
+        assert_eq!((a.objects[0].written, a.objects[0].line), ("G00 M15 G01 M16", Some(9)));
     }
 
     #[test]
@@ -417,10 +532,63 @@ mod tests {
         let t = "M48\nMETRIC\nT1C1.0\n%\nG90\nT1\nG93X0Y0\nX5.0Y5.0\nM30\n";
         let a = first(t);
         assert_eq!((a.objects.len(), a.notes.len()), (1, 0));
-        let a = first(&t.replace("G93X0Y0", "G93X1.0Y0"));
-        assert_eq!((a.objects.len(), a.notes.len()), (1, 1));
         let a = first(&t.replace("M30", "M01\nM02X10.0Y0\nM08\nM30"));
         assert_eq!((a.objects.len(), a.notes.len()), (1, 1));
+    }
+
+    /// Left, bottom, right and top edge of all holes drilled by `body` with a 1 mm tool.
+    fn body(header: &str, body: &str) -> (Vec<[f64; 4]>, usize) {
+        let a = first(&format!("M48\n{header}METRIC\nT1C1.0\n%\nT1\n{body}"));
+        (ends(&a), a.notes.len())
+    }
+
+    const TWO: [[f64; 4]; 2] = [[9.5, 9.5, 10.5, 10.5], [10.5, 9.5, 11.5, 10.5]];
+
+    #[test]
+    fn relative_coordinates() {
+        let holes = "X10.0Y10.0\nX1.0\nM30\n";
+        assert_eq!(body("ICI,ON\n", holes), (TWO.into(), 0));
+        assert_eq!(body("", &format!("G91\n{holes}")), (TWO.into(), 0));
+        assert_eq!(body("ICI,ON\n", "G90\nX10.0Y10.0\nX11.0\nM30\n"), (TWO.into(), 0));
+        assert_eq!(body("ICI,OFF\n", "X10.0Y10.0\nX11.0\nM30\n"), (TWO.into(), 0));
+        assert_eq!(body("", "G91\nX10.0Y10.0\nR1X1.0\nM30\n"), (TWO.into(), 0));
+        let slot = "G91\nX10.0Y10.0G85X3.0Y0\nM30\n";
+        assert_eq!(body("", slot), (vec![[9.5, 9.5, 13.5, 10.5]], 0));
+    }
+
+    #[test]
+    fn moved_zero_point() {
+        let t = "G93X5.0Y5.0\nX5.0Y5.0\nX6.0\nM30\n";
+        assert_eq!(body("", t), (TWO.into(), 0));
+        let t = "G93X5.0Y5.0\nG00X5.0Y5.0\nM15\nG01X8.0\nM16\nM30\n";
+        assert_eq!(body("", t), (vec![[9.5, 9.5, 13.5, 10.5]], 0));
+    }
+
+    #[test]
+    fn depth_controlled_slot() {
+        let t = "G00X10.0Y10.0\nM14\nG01X13.0\nM17\nM30\n";
+        assert_eq!(body("", t), (vec![[9.5, 9.5, 13.5, 10.5]], 0));
+    }
+
+    #[test]
+    fn stops_and_pauses_are_not_holes() {
+        let t = "X10.0Y10.0\nG04X1.5\nM06X0Y0\nM09X0Y0\nM47,CHANGE BITS\nX11.0Y10.0\nM30X0Y0\n";
+        assert_eq!(body("", t), (TWO.into(), 0));
+    }
+
+    #[test]
+    fn first_format() {
+        let t = "G81\nX10.0Y10.0\nM00\nX11.0Y10.0\nM02\n";
+        assert_eq!(body("FMAT,1\n", t), (TWO.into(), 0));
+        let t = "X10.0Y10.0\nX11.0\nM24\nM26X20.0Y0\nM27\nM02\n";
+        assert_eq!(body("FMAT,1\n", t), (TWO.into(), 1));
+    }
+
+    #[test]
+    fn shapes_draw_no_wrong_hole() {
+        for q in ["G32X20.0Y20.0A5.0", "X20.0Y20.0G84X25.0Y20.0", "X20.0Y20.0G82X27.0Y30.0", "P2X5.0"] {
+            assert_eq!(body("", &format!("X10.0Y10.0\nX11.0\n{q}\nM30\n")), (TWO.into(), 1), "{q}");
+        }
     }
 
     #[test]

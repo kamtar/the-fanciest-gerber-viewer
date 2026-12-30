@@ -115,6 +115,7 @@ pub enum Action {
     Finished,
     Parts,
     Placement,
+    Commands,
     TabView,
     TabCompare,
     Differences,
@@ -170,6 +171,7 @@ impl Action {
             Finished => ("Finished", "Show the finished board with its solder mask, plating and print. Look from below to see the other side", "L"),
             Parts => ("Parts list", "Show the table of parts with values, positions and checks", "T"),
             Placement => ("Placement", "Show the parts: an outline around their pads, and where the placement file puts them", "6"),
+            Commands => ("Commands", "Write the commands over the holes, and show a table of all commands: outdated ones and slots drilled as single hits first", "C"),
             TabView => ("View tab", "Look at one package", ""),
             TabCompare => ("Compare tab", "Compare two packages", ""),
             Differences => ("Differences", "Unchanged grey, removed red, added green", "D"),
@@ -194,10 +196,10 @@ impl Action {
         }
     }
 
-    pub const ALL: [Action; 45] = [
+    pub const ALL: [Action; 46] = [
         Open, OpenFolder, AddFiles, OpenChanged, OpenChangedFolder, Swap, ShowOther, Fit, ZoomIn,
         ZoomOut, Flip, Measure, LayersTop, LayersBottom, LayersCopper, LayersDrills, LayersAll,
-        LayerUp, LayerDown, Multiview, Plain, Xray, Finished, Parts, Placement, TabView, TabCompare, Differences, Swipe, SideBySide, Blink, Holes,
+        LayerUp, LayerDown, Multiview, Plain, Xray, Finished, Parts, Placement, Commands, TabView, TabCompare, Differences, Swipe, SideBySide, Blink, Holes,
         NextChange, PreviousChange, Accept, Reject, ExportReport, Units, Theme,
         FollowSystem, ScrollZooms, Compact, Settings, Search, Cancel,
     ];
@@ -217,7 +219,7 @@ impl Action {
     fn only_view(self) -> bool {
         matches!(
             self,
-            LayersTop | LayersBottom | LayersCopper | LayersDrills | LayersAll | Plain | Xray | Finished | Multiview | Parts
+            LayersTop | LayersBottom | LayersCopper | LayersDrills | LayersAll | Plain | Xray | Finished | Multiview | Parts | Commands
         )
     }
 
@@ -243,6 +245,7 @@ impl Action {
             Finished => &[(Modifiers::NONE, Key::L)],
             Parts => &[(Modifiers::NONE, Key::T)],
             Placement => &[(Modifiers::NONE, Key::Num6)],
+            Commands => &[(Modifiers::NONE, Key::C)],
             Differences => &[(Modifiers::NONE, Key::D)],
             Swipe => &[(Modifiers::NONE, Key::S)],
             SideBySide => &[(Modifiers::NONE, Key::E)],
@@ -343,6 +346,9 @@ pub struct App {
     pub search: Option<(String, usize)>,
     /// The settings window is open.
     pub settings: bool,
+    /// Commands are written over the holes, and their table is open.
+    pub commands: bool,
+    pub command_table: crate::commands::Table,
     pub message: Option<(String, bool)>,
     pub intro: crate::intro::Intro,
     /// Report that the message is about.
@@ -420,6 +426,8 @@ impl App {
             entered: None,
             search: None,
             settings: false,
+            commands: false,
+            command_table: Default::default(),
             message: None,
             intro,
             saved: None,
@@ -800,6 +808,28 @@ impl App {
         }
     }
 
+    /// Select a layer in the View tab, and look at a place on it.
+    pub fn show_layer(&mut self, layer: usize, place: Option<BBox>) {
+        if self.tab != Tab::View {
+            self.enter(Tab::View);
+        }
+        self.set_multi(false);
+        self.finished = false;
+        self.picked = None;
+        if let Some(d) = self.doc_mut() {
+            d.panes.clear();
+            d.active = Some(layer);
+        }
+        if let Some(mut b) = place {
+            // Some surroundings help to recognise the place.
+            for i in 0..2 {
+                b.min[i] = b.min[i].saturating_sub(3_000_000);
+                b.max[i] = b.max[i].saturating_add(3_000_000);
+            }
+            self.look_at(&b);
+        }
+    }
+
     /// Select a part and bring it into view, closer too if `near`.
     pub fn show_part(&mut self, name: &str, near: bool) {
         self.part = Some(name.to_string());
@@ -945,7 +975,7 @@ impl App {
         let both = self.docs.iter().all(Option::is_some);
         match a {
             AddFiles | Fit | ZoomIn | ZoomOut | Flip | Measure | LayersTop | LayersBottom
-            | LayersCopper | LayersDrills | LayersAll | Plain | Parts | Placement => self.doc().is_some(),
+            | LayersCopper | LayersDrills | LayersAll | Plain | Parts | Placement | Commands => self.doc().is_some(),
             LayerUp | LayerDown => self.doc().is_some() && !(self.multi && self.tab == Tab::View),
             Multiview => self.doc().is_some_and(|d| d.layers().len() > 1),
             Xray => self.doc().is_some_and(|d| d.layers().iter().any(|i| d.pkg.layers[*i].role.is_copper())),
@@ -1064,6 +1094,7 @@ impl App {
             }
             Parts => {
                 self.prefs.parts = !self.prefs.parts || self.tab != Tab::View;
+                self.commands &= !self.prefs.parts;
                 self.scroll_to_part = true;
                 self.enter(Tab::View);
                 if self.whole {
@@ -1147,6 +1178,16 @@ impl App {
             Search => {
                 self.search = if self.search.is_some() { None } else { Some(Default::default()) }
             }
+            Commands => {
+                self.commands = !self.commands || self.tab != Tab::View;
+                // Both tables together leave no room for the board.
+                self.prefs.parts &= !self.commands;
+                self.enter(Tab::View);
+                self.leave_finished();
+                if self.whole {
+                    self.fit = 3;
+                }
+            }
             Cancel if self.settings => self.settings = false,
             Cancel => {
                 if self.search.take().is_none() {
@@ -1211,6 +1252,7 @@ impl App {
             Xray => !compare && self.xray && !self.finished,
             Multiview => !compare && self.multi,
             Parts => !compare && self.prefs.parts,
+            Commands => !compare && self.commands,
             Placement => self.prefs.markers,
             Differences => compare && self.mode == Mode::Differences,
             Swipe => compare && self.mode == Mode::Swipe,
@@ -1437,6 +1479,7 @@ impl eframe::App for App {
         match self.tab {
             Tab::View => {
                 crate::parts::table(self, ui);
+                crate::commands::table(self, ui);
                 crate::panels::view(self, ui)
             }
             Tab::Compare => crate::panels::compare(self, ui),

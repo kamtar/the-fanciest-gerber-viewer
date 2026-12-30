@@ -2,6 +2,7 @@
 
 mod app;
 mod canvas;
+mod commands;
 mod copper;
 mod doc;
 mod gpu;
