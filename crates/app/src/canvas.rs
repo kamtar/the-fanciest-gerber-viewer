@@ -134,7 +134,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         });
 }
 
-/// Equal panes, arranged so that a board of the given size appears as large as possible.
+/// Equal panes, arranged so that a board of the given size appears as large as possible. When
+/// that leaves a choice, the panes themselves are, so that no place stays empty needlessly.
 pub fn tile(rect: Rect, n: usize, board: [f64; 2]) -> Vec<Rect> {
     const GAP: f32 = 2.0;
     let size = |cols: usize| {
@@ -146,7 +147,9 @@ pub fn tile(rect: Rect, n: usize, board: [f64; 2]) -> Vec<Rect> {
         let s = size(*cols);
         (s.x as f64 / board[0]).min(s.y as f64 / board[1])
     };
-    let Some(cols) = (1..=n).max_by(|a, b| zoom(a).total_cmp(&zoom(b))) else { return Vec::new() };
+    let area = |cols: &usize| size(*cols).x * size(*cols).y;
+    let best = (1..=n).max_by(|a, b| zoom(a).total_cmp(&zoom(b)).then(area(a).total_cmp(&area(b))));
+    let Some(cols) = best else { return Vec::new() };
     let s = size(cols);
     let at = |i: usize| rect.min + vec2((i % cols) as f32 * (s.x + GAP), (i / cols) as f32 * (s.y + GAP));
     (0..n).map(|i| Rect::from_min_size(at(i), s)).collect()
@@ -853,4 +856,40 @@ pub fn object_under(app: &App, d: &Doc, q: Pt) -> Option<(usize, usize)> {
         let at = art.objects.iter().position(|x| std::ptr::eq(x, o))?;
         Some((i, at))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Columns and rows for a number of panes.
+    fn grid_of(size: egui::Vec2, n: usize, board: [f64; 2]) -> (usize, usize) {
+        let v = tile(Rect::from_min_size(pos2(140.0, 80.0), size), n, board);
+        assert_eq!(v.len(), n);
+        let cols = v.iter().filter(|r| r.top() == v[0].top()).count();
+        (cols, n.div_ceil(cols))
+    }
+
+    #[test]
+    fn wide_windows_are_filled() {
+        let on = |w, h, n| grid_of(vec2(w, h), n, [100.0, 80.0]);
+        // Three columns show the board just as large, but leave two places empty.
+        assert_eq!([on(1680.0, 742.0, 4), on(2240.0, 1000.0, 4)], [(2, 2); 2]);
+        assert_eq!(on(2240.0, 700.0, 4), (4, 1));
+        // And here five columns would leave four.
+        assert_eq!(on(2240.0, 700.0, 6), (3, 2));
+        assert_eq!([on(1680.0, 742.0, 2), on(1680.0, 742.0, 3)], [(2, 1), (3, 1)]);
+    }
+
+    #[test]
+    fn a_row_never_has_more_places_than_needed() {
+        for n in 1..=16 {
+            for w in (200..4000).step_by(100) {
+                for board in [[100.0, 80.0], [80.0, 100.0], [300.0, 20.0], [20.0, 300.0]] {
+                    let (cols, rows) = grid_of(vec2(w as f32, 800.0), n, board);
+                    assert!(n.div_ceil(rows) == cols, "{n} panes in {cols} x {rows}, {w} wide, {board:?}");
+                }
+            }
+        }
+    }
 }
