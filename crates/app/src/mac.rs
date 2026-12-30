@@ -271,6 +271,8 @@ impl Menu {
         let app_menu = menu.menu(&bar, name, vec![
             System("About Gerber Viewer", sel!(orderFrontStandardAboutPanel:), "", cmd),
             Gap,
+            Do(Settings, "Settings…", ","),
+            Gap,
             System("Hide Gerber Viewer", sel!(hide:), "h", cmd),
             System("Hide Others", sel!(hideOtherApplications:), "h", cmd | NSEventModifierFlags::Option),
             System("Show All", sel!(unhideAllApplications:), "", cmd),
@@ -281,8 +283,8 @@ impl Menu {
         let item = NSMenuItem::new(mtm);
         item.setTitle(&NSString::from_str("Services"));
         item.setSubmenu(Some(&services));
-        app_menu.insertItem_atIndex(&item, 2);
-        app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 3);
+        app_menu.insertItem_atIndex(&item, 4);
+        app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 5);
         app.setServicesMenu(Some(&services));
         menu.menu(&bar, "File", vec![
             Do(Open, "Open…", "o"),

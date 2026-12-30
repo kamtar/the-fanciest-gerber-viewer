@@ -52,7 +52,7 @@ Names come from Gerber X2 files. Without them the copper is followed through pla
 
 ## Check the parts before the assembler does
 
-The table joins the BOM, the placement file and the pads in the copper. Parts that are placed but not listed, listed but not on the board, or that sit beside their pads are pointed out. Click a part to go to it.
+The table joins the BOM, the placement file and the pads in the copper. Parts that are placed but not listed, listed but not on the board, or that sit beside their pads are pointed out. Click a part to go to it, or click it on the board to find it in the table. While you type in the filter, the only match is highlighted on the board, and `Enter` goes to it. The list of nets does the same.
 
 ![Parts table with one part selected, and all parts marked on the board](docs/parts.png)
 
@@ -62,7 +62,8 @@ The table joins the BOM, the placement file and the pads in the copper. Parts th
 - **Finished board:** press `L`. `X` turns it over.
 - **Search:** `Ctrl+K` (`⌘K`) finds every command.
 - **Shortcuts:** shown on the buttons, as they are printed on your keyboard.
-- **Light and dark.** On a Mac it follows the system.
+- **Light and dark.** On Windows and Mac it follows the system until you choose one.
+- **Settings:** the gear in the top right corner, or `Ctrl+,` (`⌘,`). Appearance, units and zoom speed.
 
 The pictures show a board with 4 layers and a BGA with 532 balls. For the comparison, a copy of it was changed on purpose.
 
@@ -83,7 +84,7 @@ macos/bundle.sh
 
 makes `target/macos/Gerber Viewer.app`, to be moved to the Applications folder. It opens gerber and drill files from Finder, and folders, zips and tables with *Open With* or by dropping them on its icon. `macos/bundle.sh dmg` also makes a disk image.
 
-Two fingers on the trackpad move the board, pinching zooms. *View › Zoom by Scrolling on the Trackpad* changes that. A mouse wheel always zooms.
+Two fingers on the trackpad move the board, pinching zooms. *View › Zoom by Scrolling on the Trackpad* or the settings change that. A mouse wheel always zooms.
 
 ### On Linux
 

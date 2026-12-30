@@ -1,6 +1,6 @@
 //! Side panels, status bar and messages.
 
-use crate::app::{Action, App, MAC, Tab};
+use crate::app::{Action, App, Found, MAC, Tab};
 use crate::doc::{self, Doc};
 use crate::gpu::Camera;
 use eframe::egui::{
@@ -375,16 +375,40 @@ fn xray_sliders(ui: &mut Ui, v: &mut [f32; 3]) {
     }
 }
 
+/// Text field above a list. Returns whether something was typed, and whether Enter was pressed.
+pub fn filter_box(ui: &mut Ui, text: &mut String, width: f32) -> (bool, bool) {
+    let r = ui.add(egui::TextEdit::singleline(text).hint_text("Filter").desired_width(width));
+    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if enter {
+        // To go on typing.
+        r.request_focus();
+    }
+    let typed = r.changed();
+    r.on_hover_text("The only match is highlighted on the board. Enter moves the view to it");
+    (typed, enter)
+}
+
+/// The entry that a filter means: the only one left, or the one with exactly this name (R1 among R1, R10 and R11).
+pub fn only_match<'a, T>(filter: &str, list: &'a [T], named: impl Fn(&T, &str) -> bool) -> Option<&'a T> {
+    let filter = filter.trim();
+    match list {
+        _ if filter.is_empty() => None,
+        [one] => Some(one),
+        _ => list.iter().find(|x| named(x, &filter.to_lowercase())),
+    }
+}
+
 /// List of all nets below the details.
 fn nets(app: &mut App, ui: &mut Ui, pal: &Palette) {
     // Hold the height, or it stays as low as it was while there was no list yet.
     ui.set_min_height(ui.available_height());
     let Some(d) = app.docs[app.which].as_ref() else { return };
     let mut filter = app.net_filter.clone();
-    ui.horizontal(|ui| {
+    let (typed, enter) = ui.horizontal(|ui| {
         ui.label(RichText::new("Nets").strong().font(theme::strong(13.0)));
-        ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Filter").desired_width(f32::INFINITY));
-    });
+        filter_box(ui, &mut filter, f32::INFINITY)
+    })
+    .inner;
     let Some(c) = d.copper.get() else {
         ui.label(RichText::new("Following the copper…").size(12.5).color(pal.muted));
         app.net_filter = filter;
@@ -405,7 +429,12 @@ fn nets(app: &mut App, ui: &mut Ui, pal: &Palette) {
             area = area.vertical_scroll_offset((i as f32 * height - ui.available_height() / 2.0).max(0.0));
         }
     }
+    let named = |i: &u32, s: &str| c.nets[*i as usize].name.to_lowercase() == s;
+    let only = only_match(&filter, &list, named).copied();
     let mut run = None;
+    if enter && !words.is_empty() {
+        run = only.or(list.first().copied()).map(|i| (i, true));
+    }
     if list.is_empty() {
         let text = if c.order.is_empty() { "No connected copper found" } else { "No net with this name" };
         ui.label(RichText::new(text).size(12.5).color(pal.muted));
@@ -436,6 +465,9 @@ fn nets(app: &mut App, ui: &mut Ui, pal: &Palette) {
         }
     });
     app.net_filter = filter;
+    if typed {
+        app.find(only.map(Found::Net));
+    }
     if let Some((i, look)) = run {
         app.pick_net(i, look);
     }

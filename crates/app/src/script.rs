@@ -158,11 +158,12 @@ pub fn step(app: &mut App, ctx: &egui::Context) {
         }
         "state" => {
             use std::io::Write;
-            let App { tab, which, multi, xray, finished, measuring, camera, prefs, search, fit, whole, .. } = &*app;
+            let App { tab, which, multi, xray, finished, measuring, camera, prefs, search, fit, whole, part, picked, .. } = &*app;
+            let net = picked.as_ref().and_then(|p| p.net);
             let focus = ctx.memory(|m| m.focused()).is_some();
             let line = format!(
                 "{tab:?} max={:?} which={which} multi={multi} xray={xray} finished={finished} measuring={measuring} compact={} dark={} \
-                 mils={} zoom={:.3} centre={:.0},{:.0} flip={} whole={whole} fit={fit} search={search:?} focus={focus}",
+                 mils={} zoom={:.3} centre={:.0},{:.0} flip={} whole={whole} fit={fit} search={search:?} focus={focus} part={part:?} net={net:?}",
                 ctx.input(|i| i.viewport().maximized), prefs.compact, prefs.dark, prefs.mils, camera.zoom, camera.centre[0], camera.centre[1], camera.flip,
             );
             let f = std::fs::OpenOptions::new().create(true).append(true).open(rest);

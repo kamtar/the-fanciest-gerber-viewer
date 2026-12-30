@@ -27,6 +27,8 @@ pub struct Prefs {
     pub follow_system: bool,
     /// Two fingers on a trackpad zoom instead of moving the board.
     pub scroll_zooms: bool,
+    /// How far a turn of the wheel or a pinch zooms; 1 is normal.
+    pub zoom_speed: f64,
     pub compact: bool,
     pub mils: bool,
     /// Parts table open, placement markers shown.
@@ -52,8 +54,10 @@ impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             dark: true,
-            follow_system: MAC,
+            // The windows on Linux do not say what the desktop uses.
+            follow_system: !cfg!(target_os = "linux"),
             scroll_zooms: false,
+            zoom_speed: 1.0,
             compact: false,
             mils: false,
             parts: false,
@@ -128,6 +132,7 @@ pub enum Action {
     FollowSystem,
     ScrollZooms,
     Compact,
+    Settings,
     Search,
     Cancel,
 }
@@ -164,7 +169,7 @@ impl Action {
             Xray => ("X-ray", "See through all copper layers, with tracks and zones apart. Click copper to follow its net", "Q"),
             Finished => ("Finished", "Show the finished board with its solder mask, plating and print. Look from below to see the other side", "L"),
             Parts => ("Parts list", "Show the table of parts with values, positions and checks", "T"),
-            Placement => ("Placement", "Show where the placement file puts the parts and how they are turned", "6"),
+            Placement => ("Placement", "Show the parts: an outline around their pads, and where the placement file puts them", "6"),
             TabView => ("View tab", "Look at one package", ""),
             TabCompare => ("Compare tab", "Compare two packages", ""),
             Differences => ("Differences", "Unchanged grey, removed red, added green", "D"),
@@ -183,17 +188,18 @@ impl Action {
             ScrollZooms => ("Zoom by scrolling", "Two fingers on the trackpad zoom instead of moving the board", ""),
             // The function keys do other things on a Mac.
             Compact => ("Compact ribbon", "Make the ribbon one row high", if MAC { "Ctrl+Alt+R" } else { "Ctrl+F1" }),
+            Settings => ("Settings", "Appearance, units and zoom speed", "Ctrl+,"),
             Search => ("Search", "Search every action", "Ctrl+K"),
             Cancel => ("Cancel", "Leave the tool or clear the selection", "Esc"),
         }
     }
 
-    pub const ALL: [Action; 44] = [
+    pub const ALL: [Action; 45] = [
         Open, OpenFolder, AddFiles, OpenChanged, OpenChangedFolder, Swap, ShowOther, Fit, ZoomIn,
         ZoomOut, Flip, Measure, LayersTop, LayersBottom, LayersCopper, LayersDrills, LayersAll,
         LayerUp, LayerDown, Multiview, Plain, Xray, Finished, Parts, Placement, TabView, TabCompare, Differences, Swipe, SideBySide, Blink, Holes,
         NextChange, PreviousChange, Accept, Reject, ExportReport, Units, Theme,
-        FollowSystem, ScrollZooms, Compact, Search, Cancel,
+        FollowSystem, ScrollZooms, Compact, Settings, Search, Cancel,
     ];
 
     /// Whether one of the `Layers…` actions shows a layer of this kind.
@@ -250,6 +256,7 @@ impl Action {
             Units => &[(Modifiers::NONE, Key::U)],
             Compact if MAC => &[(Modifiers::COMMAND.plus(Modifiers::ALT), Key::R)],
             Compact => &[(Modifiers::COMMAND, Key::F1)],
+            Settings => &[(Modifiers::COMMAND, Key::Comma)],
             Search => &[(Modifiers::COMMAND, Key::K)],
             Cancel => &[(Modifiers::NONE, Key::Escape)],
             // Tab is taken in `raw_input_hook` for ShowOther.
@@ -268,6 +275,13 @@ pub struct Picked {
     pub net: Option<u32>,
     /// The object and everything on the same net, by layer and class.
     pub meshes: Vec<(usize, usize, Arc<Mesh>)>,
+}
+
+/// What a filter left as the only match, highlighted for as long as that is so.
+#[derive(Clone, PartialEq)]
+pub enum Found {
+    Part(String),
+    Net(u32),
 }
 
 pub struct App {
@@ -316,6 +330,7 @@ pub struct App {
     /// Part selected in the table or on the board.
     pub part: Option<String>,
     pub part_filter: String,
+    found: Option<Found>,
     /// The transparency slider sets the selected layer only.
     pub transparency_own: bool,
     /// Column and whether it runs downwards.
@@ -326,6 +341,8 @@ pub struct App {
     /// Layer pair when the Compare tab was entered.
     entered: Option<usize>,
     pub search: Option<(String, usize)>,
+    /// The settings window is open.
+    pub settings: bool,
     pub message: Option<(String, bool)>,
     pub intro: crate::intro::Intro,
     /// Report that the message is about.
@@ -350,6 +367,9 @@ impl App {
             cc.storage.and_then(|s| eframe::get_value(s, "prefs")).unwrap_or_default();
         if !(0.5..=1000.0).contains(&prefs.tolerance_um) {
             prefs.tolerance_um = 5.0;
+        }
+        if !crate::settings::ZOOM_SPEED.contains(&prefs.zoom_speed) {
+            prefs.zoom_speed = 1.0;
         }
         prefs.mask = prefs.mask.min(crate::look::MASKS.len() - 1);
         theme::install_fonts(&cc.egui_ctx);
@@ -392,12 +412,14 @@ impl App {
             hover: None,
             part: None,
             part_filter: String::new(),
+            found: None,
             transparency_own: false,
             part_sort: (0, false),
             scroll_to_part: false,
             whole: true,
             entered: None,
             search: None,
+            settings: false,
             message: None,
             intro,
             saved: None,
@@ -691,6 +713,31 @@ impl App {
         }
     }
 
+    /// Follow what is typed into a filter: highlight its only match, without moving the view.
+    pub fn find(&mut self, now: Option<Found>) {
+        let shown = |app: &App, f: &Found| match f {
+            Found::Part(n) => app.part.as_ref() == Some(n),
+            Found::Net(n) => app.picked.as_ref().is_some_and(|q| q.which == app.which && q.object.is_none() && q.net == Some(*n)),
+        };
+        // Whatever was clicked meanwhile stays.
+        if let Some(old) = self.found.take().filter(|f| now.as_ref() != Some(f) && shown(self, f)) {
+            match old {
+                Found::Part(_) => self.part = None,
+                Found::Net(_) => self.picked = None,
+            }
+        }
+        match &now {
+            Some(f) if shown(self, f) => {}
+            Some(Found::Part(n)) => {
+                self.part = Some(n.clone());
+                self.picked = None;
+            }
+            Some(Found::Net(n)) => self.pick_net(*n, false),
+            None => {}
+        }
+        self.found = now;
+    }
+
     /// Panes that one of the `Layers…` actions opens in the multiview.
     pub fn filter_panes(&self, a: Action) -> Vec<usize> {
         let Some(d) = self.doc() else { return Vec::new() };
@@ -753,14 +800,14 @@ impl App {
         }
     }
 
-    /// Select a part and bring it into view.
-    pub fn show_part(&mut self, name: &str) {
+    /// Select a part and bring it into view, closer too if `near`.
+    pub fn show_part(&mut self, name: &str, near: bool) {
         self.part = Some(name.to_string());
         self.picked = None;
         let Some(b) = self.doc().and_then(|d| d.parts.find(name)).and_then(|r| r.bbox()) else { return };
         let view = self.panes().first().map_or(self.canvas, |p| p.1);
         let (seen, big) = (self.screen_box(view, &b), view.shrink(30.0));
-        if !big.contains_rect(seen) || seen.width().max(seen.height()) < 14.0 {
+        if near || !big.contains_rect(seen) || seen.width().max(seen.height()) < 14.0 {
             // Some surroundings help to recognise the place.
             let r = (b.max[0] as i64 - b.min[0] as i64).max(b.max[1] as i64 - b.min[1] as i64).max(1_000_000) as i32;
             let mut w = b;
@@ -1096,9 +1143,11 @@ impl App {
             FollowSystem => self.prefs.follow_system = !self.prefs.follow_system,
             ScrollZooms => self.prefs.scroll_zooms = !self.prefs.scroll_zooms,
             Compact => self.prefs.compact = !self.prefs.compact,
+            Settings => self.settings = !self.settings,
             Search => {
                 self.search = if self.search.is_some() { None } else { Some(Default::default()) }
             }
+            Cancel if self.settings => self.settings = false,
             Cancel => {
                 if self.search.take().is_none() {
                     if !self.measured.is_empty() {
@@ -1185,6 +1234,7 @@ impl App {
             match r {
                 // Escape belongs to the search while it is open, and so does everything else.
                 Request::Run(a) if self.search.is_some() && a != Search => {}
+                Request::Run(a) if self.settings && a != Settings => {}
                 Request::Run(a) => self.run(a, ctx),
                 Request::Open(files) => {
                     let files = packages(files);
@@ -1231,12 +1281,16 @@ impl App {
         }
         // A button reached with Tab does not need the letters.
         let typing = ctx.text_edit_focused();
-        if !ctx.egui_wants_keyboard_input() && self.message.is_none() && self.search.is_none() {
+        if !ctx.egui_wants_keyboard_input() && self.message.is_none() && self.search.is_none() && !self.settings {
             self.arrows(ctx);
         }
         for a in Action::ALL {
             // Longer combinations first is not needed: modifiers are matched below.
             if typing && !matches!(a, Search | Cancel) {
+                continue;
+            }
+            // The board behind the settings stays as it is.
+            if self.settings && !matches!(a, Settings | Cancel) {
                 continue;
             }
             if a.only_view() && self.tab == Tab::Compare {
@@ -1390,6 +1444,7 @@ impl eframe::App for App {
         crate::canvas::show(self, ui);
         crate::canvas::drop_hint(self, &ctx);
         crate::toolbar::search(self, &ctx);
+        crate::settings::window(self, &ctx);
         crate::panels::message(self, &ctx);
     }
 
@@ -1403,7 +1458,7 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         input.events.extend(crate::mac::events());
         // Otherwise egui moves the focus into a text field as well, where all other keys end up.
-        if self.enabled(ShowOther) && self.search.is_none() && self.message.is_none() && !ctx.egui_wants_keyboard_input() {
+        if self.enabled(ShowOther) && !self.settings && self.search.is_none() && self.message.is_none() && !ctx.egui_wants_keyboard_input() {
             input.events.retain(|e| {
                 let egui::Event::Key { key: Key::Tab, pressed, modifiers, .. } = e else { return true };
                 self.other |= *pressed && modifiers.is_none();

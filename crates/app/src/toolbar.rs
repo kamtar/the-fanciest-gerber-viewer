@@ -53,6 +53,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let key = |a: Action| app.keyboard.label(a.info().2);
+                    let tip = format!("Settings  ({})", key(Action::Settings));
+                    if icons::button(ui, Icon::Settings, pal.muted, &tip).clicked() {
+                        run.push(Action::Settings);
+                    }
                     let (icon, tip) = if app.prefs.compact {
                         (Icon::ChevronDown, "Show the full ribbon")
                     } else {
@@ -61,9 +65,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     let tip = format!("{tip}  ({})", key(Action::Compact));
                     if icons::button(ui, icon, pal.muted, &tip).clicked() {
                         run.push(Action::Compact);
-                    }
-                    if icons::button(ui, Icon::Theme, pal.muted, "Light or dark").clicked() {
-                        run.push(Action::Theme);
                     }
                     if ribbon::search_box(ui, &pal, &key(Action::Search)).clicked() {
                         run.push(Action::Search);

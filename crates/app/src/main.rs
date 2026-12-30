@@ -15,6 +15,7 @@ mod panels;
 mod parts;
 #[cfg(feature = "script")]
 mod script;
+mod settings;
 mod toolbar;
 
 use eframe::egui;

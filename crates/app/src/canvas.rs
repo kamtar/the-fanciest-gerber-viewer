@@ -345,7 +345,8 @@ fn navigate(app: &mut App, ui: &Ui, resp: &egui::Response, view: Rect, rect: Rec
         // Two fingers move the board like everywhere else on a trackpad, a wheel zooms.
         let moves = app.trackpad && !app.prefs.scroll_zooms;
         app.pan(if moves { scroll } else { vec2(scroll.x, 0.0) });
-        let by = if moves { 1.0 } else { (scroll.y as f64 / 180.0).exp() } * pinch as f64;
+        let by = if moves { 1.0 } else { (scroll.y as f64 / 240.0).exp() } * pinch as f64;
+        let by = by.powf(app.prefs.zoom_speed);
         if let Some(q) = q.filter(|_| by != 1.0) {
             app.whole = false;
             // Keep the point under the pointer in place.
@@ -762,7 +763,14 @@ fn tools(app: &mut App, ui: &Ui, resp: &egui::Response, view: Rect, views: &[Rec
             let v = d.parts.rows.iter().filter(|_| app.prefs.markers).filter_map(|r| Some((far(r.at?), &r.name)));
             v.filter(|v| v.0 < reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|v| v.1.clone())
         };
-        pin.or_else(near).filter(|n| d.parts.find(n).is_some())
+        // Between the pads, while it is about parts. Copper below is selected as well.
+        let inside = || {
+            let parts = app.prefs.markers || app.prefs.parts;
+            let v = d.parts.rows.iter().filter(|r| parts && r.covers(q) && crate::parts::seen(app, d, app.pane, r));
+            let size = |r: &&crate::parts::Row| r.pads.map_or(f64::MAX, |b| b.size_mm()[0] * b.size_mm()[1]);
+            v.min_by(|a, b| size(a).total_cmp(&size(b))).map(|r| r.name.clone())
+        };
+        pin.or_else(near).or_else(inside).filter(|n| d.parts.find(n).is_some())
     });
     app.scroll_to_part = part.is_some();
     app.part = part;
